@@ -82,6 +82,15 @@ Per **Comfy Registry security standards**, Registry packages exclude prebuilt `.
 
 - Remove any older `comfyui-xpu-backend` folder in `custom_nodes/` if present so patches do not conflict.
 
+### Upgrading from an Earlier Version
+
+- **Python-only updates:** Update via **ComfyUI Manager** or run `git pull` inside `custom_nodes\ComfyUI-Intel-Arc-XPU`, then restart ComfyUI.
+- **Updates that include a new Windows `.whl` binary (e.g. `v0.2.10`):**
+  1. Update the extension first (`git pull` inside `custom_nodes\ComfyUI-Intel-Arc-XPU`, or update via **ComfyUI Manager**).
+  2. **Close ComfyUI / Comfy Desktop completely** (Windows locks native DLLs such as `aimdo_xpu.dll` while ComfyUI is running).
+  3. Re-run `.\install.ps1` from the updated folder — it checks both package versions and native DLL SHA-256 hashes and reinstalls only outdated wheels (downloading from the GitHub Release if `wheels/` is not local).
+     *(Alternatively, you can reinstall a specific wheel directly in your ComfyUI `.venv` using `pip install --force-reinstall --no-deps <wheel_url_or_path>`.)*
+
 ---
 
 ## 4. Required / Recommended Flags & Environment Setup
