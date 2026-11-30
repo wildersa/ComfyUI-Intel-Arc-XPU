@@ -3,7 +3,7 @@ param(
     [string]$ComfyPath = "",
     [switch]$Yes,
     [switch]$DryRun,
-    [string]$ReleaseTag = "v0.2.0"
+    [string]$ReleaseTag = "v0.2.10"
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,7 +34,7 @@ $WheelSpecs = @(
         Dist = "comfy-aimdo-xpu-runtime"
         Version = "0.6.0"
         File = "comfy_aimdo_xpu_runtime-0.6.0-cp39-abi3-win_amd64.whl"
-        Sha256 = "6f962d5bdc1f6be61e9ee1d4654b846ff3edea31e4c4fc4640ded6a405756981"
+        Sha256 = "1a6b55ee314cf71e6fe2260471068d364ba6073cc369a5dc42b9cd606fbc7cc9"
     }
 )
 

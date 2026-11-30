@@ -2,6 +2,14 @@
 
 All notable changes to **ComfyUI-Intel-Arc-XPU** are documented in this file.
 
+## [0.2.10] - 2026-11-30
+
+Includes the upstream Windows XPU 1x VRAM accounting fix in the bundled comfy_aimdo_xpu_runtime-0.6.0 wheel and eliminates unnecessary PyTorch cache flushes during healthy tiled VAE decodes (~6s faster LTX-2.5 decode with 83% fewer allocator churn bytes). Existing v0.2.x users should reinstall the updated comfy_aimdo_xpu_runtime-0.6.0 wheel once (with ComfyUI closed) when upgrading.
+
+### Changed
+- **Updated `comfy_aimdo_xpu_runtime-0.6.0-cp39-abi3-win_amd64.whl` (`wheels/`, `SHA256SUMS.txt`, `install.py`, `install.ps1`, `THIRD_PARTY_NOTICES.md`):** rebuilt from upstream [`xiangyuT/comfy-aimdo-xpu@a1c0d05`](https://github.com/xiangyuT/comfy-aimdo-xpu/commit/a1c0d054528d3f0390686319a73419fd2d4c6946) (merging PR [`#37`](https://github.com/xiangyuT/comfy-aimdo-xpu/pull/37)), fixing Windows XPU double-counting of UR-owned PyTorch allocations in `total_vram_usage`. Updated release tag references (`v0.2.10`) and wheel SHA-256 checksums across installers and notices.
+- **Pressure-aware inter-tile DynamicVRAM reclaim gating (`adapters/dynamic_vram.py`, `tests/test_extension_contracts.py`):** `_after_tile_step()` now triggers `torch.xpu.empty_cache()` during `tiled_scale_multidim` only when free XPU VRAM drops below the tighter emergency trigger floor (`max(512 MiB, min(1024 MiB, 4% * total_vram))`) or a new UR/OOM pressure event occurred during the tile step (`_ur_pressure_event_count()`), avoiding redundant cache flushes during healthy tiled decodes while preserving the `12%` (`512–3072 MiB`) reclaim target under actual pressure.
+
 ## [0.2.9] - 2026-11-27
 
 Faster and more stable LTX-2.5 video generation on Intel Arc (XPU): speeds up LTX-2.5 video decoding (~4s faster on 1280x704 5s clips) and improves automatic VRAM cleanup between decode tiles to prevent stalls across 8 GB to 32 GB Intel Arc GPUs. Also added LTX-2.5 and updated MiniMax H3 10s benchmarks to the README. Updating from v0.2.x only requires updating this node and restarting ComfyUI.

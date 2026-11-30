@@ -1,4 +1,4 @@
-"""ComfyUI Manager / CLI installer for ComfyUI-Intel-Arc-XPU (v0.2.0)."""
+"""ComfyUI Manager / CLI installer for ComfyUI-Intel-Arc-XPU (v0.2.10)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 
-TAG_NAME = "v0.2.0"
+TAG_NAME = "v0.2.10"
 REPO_SLUG = "wildersa/ComfyUI-Intel-Arc-XPU"
 RELEASE_BASE_URL = f"https://github.com/{REPO_SLUG}/releases/download/{TAG_NAME}"
 
@@ -47,7 +47,7 @@ WHEEL_SPECS: Tuple[Tuple[str, str, str, str], ...] = (
         "comfy-aimdo-xpu-runtime",
         "0.6.0",
         "comfy_aimdo_xpu_runtime-0.6.0-cp39-abi3-win_amd64.whl",
-        "6f962d5bdc1f6be61e9ee1d4654b846ff3edea31e4c4fc4640ded6a405756981",
+        "1a6b55ee314cf71e6fe2260471068d364ba6073cc369a5dc42b9cd606fbc7cc9",
     ),
 )
 
@@ -231,7 +231,7 @@ def download_file(url: str, dest_path: Path) -> None:
     """Download a release asset to dest_path atomically."""
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "ComfyUI-Intel-Arc-XPU-Installer/0.2.0"},
+        headers={"User-Agent": "ComfyUI-Intel-Arc-XPU-Installer/0.2.10"},
     )
     tmp_path = dest_path.with_suffix(dest_path.suffix + ".part")
     try:
@@ -289,7 +289,7 @@ def print_post_install_reminders(custom_nodes_dir: Optional[Path] = None) -> Non
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="ComfyUI-Intel-Arc-XPU v0.2.0 installer")
+    parser = argparse.ArgumentParser(description="ComfyUI-Intel-Arc-XPU v0.2.10 installer")
     parser.add_argument(
         "--dry-run",
         action="store_true",

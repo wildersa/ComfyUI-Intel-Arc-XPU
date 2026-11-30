@@ -1,6 +1,6 @@
 # Third-Party Notices and Licenses
 
-This repository packages Windows-ready Intel Arc XPU (`xpu`) integration for ComfyUI, combining upstream `ComfyUI-OmniXPU` with bundled Windows binary wheels in [`wheels/`](./wheels) (and mirrored in GitHub Release `v0.2.0`).
+This repository packages Windows-ready Intel Arc XPU (`xpu`) integration for ComfyUI, combining upstream `ComfyUI-OmniXPU` with bundled Windows binary wheels in [`wheels/`](./wheels) (and mirrored in GitHub Release `v0.2.10`).
 
 - Repository custom-node code and installer scripts: **Apache License 2.0** ([`LICENSE`](./LICENSE) / [`LICENSE-APACHE-2.0.txt`](./LICENSE-APACHE-2.0.txt))
 - `comfy-aimdo-xpu-runtime` bundled wheel: **GNU General Public License v3.0 (GPL-3.0)** ([`LICENSE-GPL-3.0.txt`](./LICENSE-GPL-3.0.txt))
@@ -55,7 +55,7 @@ This repository packages Windows-ready Intel Arc XPU (`xpu`) integration for Com
 ## 3. `xiangyuT/comfy-aimdo-xpu` (`comfy_aimdo_xpu_runtime`)
 
 - **Upstream Repository:** <https://github.com/xiangyuT/comfy-aimdo-xpu> (based on [`Comfy-Org/comfy-aimdo`](https://github.com/Comfy-Org/comfy-aimdo))
-- **Source Revision:** `3bc6afbcb92e10a2d4737e79d170190ed787bf89` (`0.6.0`)
+- **Source Revision:** `a1c0d054528d3f0390686319a73419fd2d4c6946` (`0.6.0`)
 - **License:** GNU General Public License v3.0 ([`LICENSE-GPL-3.0.txt`](./LICENSE-GPL-3.0.txt))
 - **Windows Native Dependencies Used in Build:**
   - [`oneapi-src/level-zero`](https://github.com/oneapi-src/level-zero) (MIT License)
