@@ -168,6 +168,131 @@ class ExtensionContractTests(unittest.TestCase):
         hashes = inst.resolve_expected_hashes(REPO_ROOT)
         self.assertIn("comfy_aimdo_xpu_runtime-0.6.0-cp39-abi3-win_amd64.whl", hashes)
 
+    def test_installer_native_artifact_sha256_planning_and_wheel_consistency(self):
+        import contextlib
+        import hashlib
+        import importlib.metadata
+        import io
+        import re
+        import subprocess
+        import tempfile
+        import zipfile
+
+        inst = _load_repo_module("install_mod_artifact", "install.py")
+        rel_path, expected_dll_sha = inst.EXPECTED_INSTALLED_ARTIFACTS["comfy-aimdo-xpu-runtime"]
+        self.assertEqual(rel_path, "comfy_aimdo_xpu_runtime/_vendor/comfy_aimdo/aimdo_xpu.dll")
+        self.assertEqual(
+            expected_dll_sha,
+            "a7e894fad256d409680f71ae9e1a9290d2f328b38781aba73dbadcedd8816f5f",
+        )
+
+        all_matching = {
+            **dict(inst.OFFICIAL_PACKAGES),
+            **{dist: ver for dist, ver, _, _ in inst.WHEEL_SPECS},
+        }
+        aimdo_wheel_entry = (
+            "comfy-aimdo-xpu-runtime",
+            "0.6.0",
+            "comfy_aimdo_xpu_runtime-0.6.0-cp39-abi3-win_amd64.whl",
+        )
+
+        # Matching version + matching native DLL hash skips reinstall.
+        self.assertEqual(
+            inst.plan_installations(
+                installed_versions=all_matching,
+                installed_artifact_hashes={"comfy-aimdo-xpu-runtime": expected_dll_sha},
+            ),
+            ([], []),
+        )
+
+        # Matching version (0.6.0) + stale DLL hash or None schedules reinstall.
+        stale_sha = "b1850393799d9f1d3e70a47754564737173f0adef4a699ca3b41f27e5aba1ca3"
+        for bad_hash in (stale_sha, None):
+            off, whl = inst.plan_installations(
+                installed_versions=all_matching,
+                installed_artifact_hashes={"comfy-aimdo-xpu-runtime": bad_hash},
+            )
+            self.assertEqual(off, [])
+            self.assertEqual(whl, [aimdo_wheel_entry])
+
+        # Backward compatibility: passing only installed_versions never probes the filesystem.
+        with mock.patch.object(
+            inst,
+            "get_installed_artifact_sha256",
+            side_effect=AssertionError("must not probe live filesystem"),
+        ):
+            self.assertEqual(inst.plan_installations(installed_versions=all_matching), ([], []))
+
+        # Live mode (both arguments None) probes get_installed_artifact_sha256.
+        with (
+            mock.patch.object(inst, "get_installed_version", side_effect=lambda n: all_matching[n]),
+            mock.patch.object(inst, "get_installed_artifact_sha256", return_value=stale_sha),
+        ):
+            off_live, whl_live = inst.plan_installations()
+            self.assertEqual(off_live, [])
+            self.assertEqual(whl_live, [aimdo_wheel_entry])
+
+        # get_installed_artifact_sha256 handles missing packages/files and computes hashes on real files.
+        with mock.patch.object(
+            importlib.metadata,
+            "distribution",
+            side_effect=importlib.metadata.PackageNotFoundError("missing"),
+        ):
+            self.assertIsNone(inst.get_installed_artifact_sha256("comfy-aimdo-xpu-runtime", rel_path))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dll_file = root / rel_path
+            dll_file.parent.mkdir(parents=True, exist_ok=True)
+            dll_file.write_bytes(b"fake-aimdo-dll")
+            expected_tmp_sha = hashlib.sha256(b"fake-aimdo-dll").hexdigest()
+            fake_dist = types.SimpleNamespace(locate_file=lambda p: root / p)
+            with mock.patch.object(importlib.metadata, "distribution", return_value=fake_dist):
+                self.assertEqual(
+                    inst.get_installed_artifact_sha256("comfy-aimdo-xpu-runtime", rel_path),
+                    expected_tmp_sha,
+                )
+                self.assertIsNone(
+                    inst.get_installed_artifact_sha256("comfy-aimdo-xpu-runtime", "missing.dll")
+                )
+
+        # DLL-lock CalledProcessError during forced wheel reinstall prints recovery steps and returns 1.
+        out_buf = io.StringIO()
+        with (
+            mock.patch.object(inst, "check_environment", return_value=(True, "Environment OK")),
+            mock.patch.object(inst, "plan_installations", return_value=([], [aimdo_wheel_entry])),
+            mock.patch.object(inst, "get_installed_version", return_value="0.6.0"),
+            mock.patch.object(inst, "find_uv_executable", return_value=None),
+            mock.patch.object(inst, "obtain_wheel", return_value=REPO_ROOT / "wheels" / aimdo_wheel_entry[2]),
+            mock.patch.object(
+                subprocess,
+                "run",
+                side_effect=subprocess.CalledProcessError(1, ["python", "-m", "pip"]),
+            ),
+            contextlib.redirect_stdout(out_buf),
+        ):
+            rc = inst.main([])
+        self.assertEqual(rc, 1)
+        out_txt = out_buf.getvalue()
+        self.assertIn("aimdo_xpu.dll", out_txt)
+        self.assertIn("Close ComfyUI", out_txt)
+        self.assertIn("--force-reinstall --no-deps", out_txt)
+
+        # install.ps1 and local wheel must agree on the expected aimdo_xpu.dll path and SHA-256.
+        ps1_txt = (REPO_ROOT / "install.ps1").read_text(encoding="utf-8")
+        rel_match = re.search(r'ArtifactRelPath\s*=\s*"([^"]+)"', ps1_txt)
+        sha_match = re.search(r'ArtifactSha256\s*=\s*"([0-9a-fA-F]{64})"', ps1_txt)
+        self.assertIsNotNone(rel_match)
+        self.assertIsNotNone(sha_match)
+        self.assertEqual(rel_match.group(1), rel_path)
+        self.assertEqual(sha_match.group(1).lower(), expected_dll_sha)
+
+        whl_path = REPO_ROOT / "wheels" / aimdo_wheel_entry[2]
+        if whl_path.is_file():
+            with zipfile.ZipFile(whl_path, "r") as zf:
+                actual_dll_sha = hashlib.sha256(zf.read(rel_path)).hexdigest().lower()
+            self.assertEqual(actual_dll_sha, expected_dll_sha)
+
     def test_te_long_sdpa_bf16_routes_only_long_xpu_float32_and_preserves_gqa(self):
         import contextlib
 

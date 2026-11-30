@@ -35,6 +35,8 @@ $WheelSpecs = @(
         Version = "0.6.0"
         File = "comfy_aimdo_xpu_runtime-0.6.0-cp39-abi3-win_amd64.whl"
         Sha256 = "1a6b55ee314cf71e6fe2260471068d364ba6073cc369a5dc42b9cd606fbc7cc9"
+        ArtifactRelPath = "comfy_aimdo_xpu_runtime/_vendor/comfy_aimdo/aimdo_xpu.dll"
+        ArtifactSha256 = "a7e894fad256d409680f71ae9e1a9290d2f328b38781aba73dbadcedd8816f5f"
     }
 )
 
@@ -412,11 +414,26 @@ Wait-ForComfyShutdown -Layout $layout
 
 Write-Info "Probing Python and PyTorch environment at $($layout.PythonExe)..."
 $probeScript = @"
-import importlib.metadata as m, json, platform, struct, sys
+import hashlib, importlib.metadata as m, json, os, pathlib, platform, struct, sys
 def ver(name):
     try:
         return m.version(name)
     except m.PackageNotFoundError:
+        return None
+def artifact_sha(name, rel_path):
+    try:
+        located = m.distribution(name).locate_file(rel_path)
+        if located is None:
+            return None
+        p = pathlib.Path(os.fspath(located))
+        if not p.is_file():
+            return None
+        h = hashlib.sha256()
+        with p.open('rb') as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b''):
+                h.update(chunk)
+        return h.hexdigest().lower()
+    except (m.PackageNotFoundError, OSError, TypeError, ValueError):
         return None
 print(json.dumps({
     'py_major': sys.version_info[0],
@@ -431,6 +448,12 @@ print(json.dumps({
         'omni-xpu-kernel': ver('omni-xpu-kernel'),
         'comfy-kitchen-xpu-runtime': ver('comfy-kitchen-xpu-runtime'),
         'comfy-aimdo-xpu-runtime': ver('comfy-aimdo-xpu-runtime'),
+    },
+    'installed_artifacts': {
+        'comfy-aimdo-xpu-runtime': artifact_sha(
+            'comfy-aimdo-xpu-runtime',
+            'comfy_aimdo_xpu_runtime/_vendor/comfy_aimdo/aimdo_xpu.dll',
+        ),
     }
 }))
 "@
@@ -476,7 +499,12 @@ $wheelsTodo = @()
 $localWheelsDir = Join-Path $PSScriptRoot "wheels"
 foreach ($w in $WheelSpecs) {
     $cur = $probe.installed.($w.Dist)
-    if ($cur -ne $w.Version) {
+    $curArtifact = $null
+    if ($probe.installed_artifacts) {
+        $curArtifact = $probe.installed_artifacts.($w.Dist)
+    }
+    $artifactMismatch = $w.ContainsKey("ArtifactSha256") -and ($curArtifact -ne $w.ArtifactSha256)
+    if (($cur -ne $w.Version) -or $artifactMismatch) {
         $localWhl = Join-Path $localWheelsDir $w.File
         $sourceLabel = if (Test-Path -LiteralPath $localWhl) { "local wheels\$($w.File)" } else { "$ReleaseBaseUrl/$($w.File)" }
         $wheelsTodo += [PSCustomObject]@{
@@ -514,7 +542,14 @@ if ($officialTodo.Count -eq 0 -and $wheelsTodo.Count -eq 0) {
         Write-Host ("  - Install {0}=={1} (current: {2})" -f $o.Dist, $o.Target, $(if ($o.Current) { $o.Current } else { "not installed" }))
     }
     foreach ($w in $wheelsTodo) {
-        Write-Host ("  - Install {0}=={1} (current: {2}) from {3}" -f $w.Dist, $w.Target, $(if ($w.Current) { $w.Current } else { "not installed" }), $w.Source)
+        $curLabel = if ($w.Current -eq $w.Target) {
+            "$($w.Current), outdated native DLL"
+        } elseif ($w.Current) {
+            $w.Current
+        } else {
+            "not installed"
+        }
+        Write-Host ("  - Install {0}=={1} (current: {2}) from {3}" -f $w.Dist, $w.Target, $curLabel, $w.Source)
     }
 }
 if ($hasConflictBackend) {
@@ -587,7 +622,14 @@ if ($wheelsTodo.Count -gt 0) {
                 $wheelPaths += $dest
             }
         }
-        Invoke-PackageInstall -PythonExe $layout.PythonExe -UvExe $uvExe -Targets $wheelPaths -ForceReinstall $needForceWheels
+        try {
+            Invoke-PackageInstall -PythonExe $layout.PythonExe -UvExe $uvExe -Targets $wheelPaths -ForceReinstall $needForceWheels
+        } catch {
+            if ($needForceWheels) {
+                Write-WarnMsg "Wheel reinstall failed. Ensure ComfyUI / Comfy Desktop is completely closed so aimdo_xpu.dll is not locked, then re-run install.ps1."
+            }
+            throw
+        }
     } finally {
         if (Test-Path -LiteralPath $tempDir) {
             Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue

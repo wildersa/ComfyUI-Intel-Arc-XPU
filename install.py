@@ -51,6 +51,13 @@ WHEEL_SPECS: Tuple[Tuple[str, str, str, str], ...] = (
     ),
 )
 
+EXPECTED_INSTALLED_ARTIFACTS: Dict[str, Tuple[str, str]] = {
+    "comfy-aimdo-xpu-runtime": (
+        "comfy_aimdo_xpu_runtime/_vendor/comfy_aimdo/aimdo_xpu.dll",
+        "a7e894fad256d409680f71ae9e1a9290d2f328b38781aba73dbadcedd8816f5f",
+    ),
+}
+
 
 def parse_sha256sums(sums_path: Path) -> Dict[str, str]:
     """Parse SHA256SUMS.txt into a {filename: lowercase_sha256} mapping."""
@@ -109,6 +116,20 @@ def get_installed_version(dist_name: str) -> Optional[str]:
     try:
         return importlib.metadata.version(dist_name)
     except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def get_installed_artifact_sha256(dist_name: str, rel_path: str) -> Optional[str]:
+    """Return lowercase SHA-256 of an installed distribution file, or None."""
+    try:
+        located = importlib.metadata.distribution(dist_name).locate_file(rel_path)
+        if located is None:
+            return None
+        artifact_path = Path(os.fspath(located))
+        if not artifact_path.is_file():
+            return None
+        return compute_sha256(artifact_path)
+    except (importlib.metadata.PackageNotFoundError, OSError, TypeError, ValueError):
         return None
 
 
@@ -172,12 +193,21 @@ def check_environment(
 
 def plan_installations(
     installed_versions: Optional[Dict[str, Optional[str]]] = None,
+    installed_artifact_hashes: Optional[Dict[str, Optional[str]]] = None,
 ) -> Tuple[List[Tuple[str, str]], List[Tuple[str, str, str]]]:
     """Return (official_packages_to_install, wheels_to_install)."""
     def _current(name: str) -> Optional[str]:
         if installed_versions is not None:
             return installed_versions.get(name)
         return get_installed_version(name)
+
+    def _current_artifact(name: str, rel_path: str) -> Optional[str]:
+        if installed_artifact_hashes is not None:
+            digest = installed_artifact_hashes.get(name)
+            return digest.lower() if isinstance(digest, str) else None
+        if installed_versions is not None:
+            return None
+        return get_installed_artifact_sha256(name, rel_path)
 
     official_needed: List[Tuple[str, str]] = []
     for dist_name, target_ver in OFFICIAL_PACKAGES:
@@ -188,6 +218,14 @@ def plan_installations(
     for dist_name, target_ver, filename, _ in WHEEL_SPECS:
         if _current(dist_name) != target_ver:
             wheels_needed.append((dist_name, target_ver, filename))
+            continue
+        artifact_spec = EXPECTED_INSTALLED_ARTIFACTS.get(dist_name)
+        if artifact_spec is not None and (
+            installed_artifact_hashes is not None or installed_versions is None
+        ):
+            rel_path, expected_sha = artifact_spec
+            if _current_artifact(dist_name, rel_path) != expected_sha.lower():
+                wheels_needed.append((dist_name, target_ver, filename))
 
     return official_needed, wheels_needed
 
@@ -327,7 +365,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"  - {dist_name}=={target_ver}")
     for dist_name, target_ver, filename in wheels_needed:
         source = "local wheels/" if (local_wheels_dir / filename).is_file() else RELEASE_BASE_URL
-        print(f"  - {dist_name}=={target_ver} ({filename} from {source})")
+        note = ""
+        if get_installed_version(dist_name) == target_ver and dist_name in EXPECTED_INSTALLED_ARTIFACTS:
+            note = " [outdated native DLL]"
+        print(f"  - {dist_name}=={target_ver}{note} ({filename} from {source})")
 
     if args.dry_run:
         print("[ComfyUI-Intel-Arc-XPU] Dry run complete; no changes made.")
@@ -369,7 +410,34 @@ def main(argv: Optional[List[str]] = None) -> int:
                 force_reinstall=need_force,
             )
             print(f"[ComfyUI-Intel-Arc-XPU] Running: {' '.join(cmd)}")
-            subprocess.run(cmd, check=True)
+            try:
+                subprocess.run(cmd, check=True)
+            except subprocess.CalledProcessError as exc:
+                aimdo_entry = next(
+                    ((d, v, f) for d, v, f in wheels_needed if d == "comfy-aimdo-xpu-runtime"),
+                    None,
+                )
+                if need_force and aimdo_entry is not None:
+                    _, _, aimdo_filename = aimdo_entry
+                    aimdo_local = local_wheels_dir / aimdo_filename
+                    aimdo_target = (
+                        str(aimdo_local)
+                        if aimdo_local.is_file()
+                        else f"{RELEASE_BASE_URL}/{aimdo_filename}"
+                    )
+                    print(
+                        "[ComfyUI-Intel-Arc-XPU] WARNING: Wheel reinstall failed "
+                        f"(exit code {exc.returncode}). On Windows, aimdo_xpu.dll is "
+                        "likely locked by a running ComfyUI process."
+                    )
+                    print(
+                        "[ComfyUI-Intel-Arc-XPU] Recovery steps:\n"
+                        "  1. Close ComfyUI / Comfy Desktop completely.\n"
+                        f'  2. Run "{repo_dir / "install.ps1"}" or:\n'
+                        f'     "{sys.executable}" -m pip install --force-reinstall --no-deps "{aimdo_target}"'
+                    )
+                    return 1
+                raise
 
     print_post_install_reminders(repo_dir.parent)
     return 0
