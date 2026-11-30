@@ -1468,7 +1468,7 @@ class ExtensionContractTests(unittest.TestCase):
         )
         xpu0 = dev_cls("xpu", 0)
 
-        # Multi-SKU safe floor scaling across 8 / 12 / 16 / 24 / 32 GiB.
+        # Multi-SKU safe floor and emergency trigger floor scaling across 8 / 12 / 16 / 24 / 32 GiB.
         self.assertEqual(dyn._inter_tile_safe_floor(8 * gib), int(8 * gib * 0.12))
         self.assertEqual(dyn._inter_tile_safe_floor(12 * gib), int(12 * gib * 0.12))
         self.assertEqual(dyn._inter_tile_safe_floor(16 * gib), int(16 * gib * 0.12))
@@ -1476,6 +1476,14 @@ class ExtensionContractTests(unittest.TestCase):
         self.assertEqual(dyn._inter_tile_safe_floor(32 * gib), 3072 * mib)
         self.assertEqual(dyn._inter_tile_safe_floor(2 * gib), 512 * mib)
         self.assertEqual(dyn._inter_tile_safe_floor(0), 1024 * mib)
+
+        self.assertEqual(dyn._inter_tile_trigger_floor(8 * gib), 512 * mib)
+        self.assertEqual(dyn._inter_tile_trigger_floor(12 * gib), 512 * mib)
+        self.assertEqual(dyn._inter_tile_trigger_floor(16 * gib), int(16 * gib * 0.04))
+        self.assertEqual(dyn._inter_tile_trigger_floor(24 * gib), int(24 * gib * 0.04))
+        self.assertEqual(dyn._inter_tile_trigger_floor(32 * gib), 1024 * mib)
+        self.assertEqual(dyn._inter_tile_trigger_floor(2 * gib), 512 * mib)
+        self.assertEqual(dyn._inter_tile_trigger_floor(0), 512 * mib)
 
         ltxav = model_cls("LTXAV", dynamic=True, size=20000 * mib, loaded=16000 * mib, load_device=xpu0)
         vae = model_cls("CausalDiffusionVAE", dynamic=False, size=1404 * mib, loaded=1404 * mib, load_device=xpu0)
@@ -1487,9 +1495,16 @@ class ExtensionContractTests(unittest.TestCase):
             "max_rsv": 3000 * mib,
             "empty_calls": 0,
         }
+        ur_stats = {
+            "direct_pressure_calls": 0,
+            "retry_eviction_calls": 0,
+            "synthetic_oom_calls": 0,
+            "runtime_oom_calls": 0,
+        }
         published = []
         fake_aimdo_ctl = types.SimpleNamespace(
-            publish_torch_cached_bytes=lambda dev, cached: published.append((dev, cached))
+            publish_torch_cached_bytes=lambda dev, cached: published.append((dev, cached)),
+            get_xpu_ur_hook_stats=lambda: dict(ur_stats),
         )
 
         def _empty_cache():
@@ -1516,33 +1531,53 @@ class ExtensionContractTests(unittest.TestCase):
         self.assertTrue(hasattr(fake_utils.tiled_scale_multidim, dyn._TILED_SCALE_PATCH_MARKER))
 
         # Prime active non-dynamic context for VAE.
+        dyn._OBSERVED_NON_DYNAMIC_PEAKS.clear()
         mm.load_models_gpu([vae], memory_required=3400 * mib, force_full_load=True)
+        expected_key = dyn._ACTIVE_NON_DYNAMIC_CONTEXT[0]["key"]
         ltxav.unload_calls.clear()
 
         with mock.patch.object(dyn, "_aimdo_control", fake_aimdo_ctl):
-            # 1. Fast path when free >= safe_floor (3072 MiB): zero empty_cache, zero VBAR unload.
-            state["free"] = 4000 * mib
-            xpu_metrics["rsv"] = 4000 * mib
-            xpu_metrics["alloc"] = 3000 * mib
+            # 1. Healthy tile (free=1500 MiB >= 1024 MiB trigger floor, ur_pressure=False):
+            # zero empty_cache, zero VBAR trim, and observed peak is still recorded.
+            state["free"] = 1500 * mib
+            xpu_metrics["rsv"] = 7400 * mib
+            xpu_metrics["alloc"] = 2300 * mib
+            xpu_metrics["max_rsv"] = 7400 * mib
             out = fake_utils.tiled_scale_multidim(types.SimpleNamespace(device=xpu0), lambda s: "tile_ok")
             self.assertEqual(out, "tile_ok")
             self.assertEqual(xpu_metrics["empty_calls"], 0)
             self.assertEqual(ltxav.unload_calls, [])
+            self.assertEqual(dyn._OBSERVED_NON_DYNAMIC_PEAKS[expected_key], 7400 * mib)
 
-            # 2. Pressure path resolved purely by empty_cache (reusable=1000 MiB brings 2500 -> 3436 >= 3072).
-            state["free"] = 2500 * mib
-            xpu_metrics["rsv"] = 4000 * mib
-            xpu_metrics["alloc"] = 3000 * mib
-            fake_utils.tiled_scale_multidim(types.SimpleNamespace(device=xpu0), lambda s: "tile_ok")
+            # 2. Tile with UR pressure (free=1500 MiB >= 1024 MiB trigger floor,
+            # direct_pressure_calls increments 0 -> 2): triggers empty_cache + VBAR trim up to safe_floor (3072 MiB).
+            state["free"] = 1500 * mib
+            xpu_metrics["rsv"] = 3500 * mib
+            xpu_metrics["alloc"] = 3000 * mib  # reusable=500 MiB -> frees 436 MiB -> 1936 MiB < 3072 MiB
+
+            def _pressured_tile(s):
+                ur_stats["direct_pressure_calls"] += 2
+                return "tile_pressure"
+
+            out_p = fake_utils.tiled_scale_multidim(types.SimpleNamespace(device=xpu0), _pressured_tile)
+            self.assertEqual(out_p, "tile_pressure")
             self.assertEqual(xpu_metrics["empty_calls"], 1)
             self.assertEqual(published, [(0, 64 * mib)])
-            self.assertEqual(ltxav.unload_calls, [])
+            self.assertEqual(len(ltxav.unload_calls), 1)
+            self.assertEqual(vae.unload_calls, [])
+            self.assertGreaterEqual(state["free"], 3072 * mib)
 
-            # 3. Pressure path requiring both empty_cache + inactive DynamicVRAM reclaim.
-            state["free"] = 2000 * mib
+        # 3. Emergency low-free tile (free=800 MiB < 1024 MiB trigger floor on 32 GiB, no UR hook):
+        # triggers empty_cache + VBAR trim up to safe_floor (3072 MiB).
+        ltxav.unload_calls.clear()
+        fake_aimdo_no_ur = types.SimpleNamespace(
+            publish_torch_cached_bytes=lambda dev, cached: published.append((dev, cached))
+        )
+        with mock.patch.object(dyn, "_aimdo_control", fake_aimdo_no_ur):
+            state["free"] = 800 * mib
             xpu_metrics["rsv"] = 3500 * mib
-            xpu_metrics["alloc"] = 3000 * mib  # reusable = 500 MiB -> frees 436 MiB -> 2436 MiB < 3072 MiB
-            fake_utils.tiled_scale_multidim(types.SimpleNamespace(device=xpu0), lambda s: "tile_ok")
+            xpu_metrics["alloc"] = 3000 * mib  # reusable=500 MiB -> frees 436 MiB -> 1236 MiB < 3072 MiB
+            fake_utils.tiled_scale_multidim(types.SimpleNamespace(device=xpu0), lambda s: "tile_low_free")
             self.assertEqual(xpu_metrics["empty_calls"], 2)
             self.assertEqual(len(ltxav.unload_calls), 1)
             self.assertEqual(vae.unload_calls, [])
@@ -1550,7 +1585,7 @@ class ExtensionContractTests(unittest.TestCase):
 
             # 4. Opt-out env and torch.compiler.is_compiling() bypass wrapping cleanly.
             ltxav.unload_calls.clear()
-            state["free"] = 1000 * mib
+            state["free"] = 500 * mib
             xpu_metrics["rsv"] = 2000 * mib
             xpu_metrics["alloc"] = 1500 * mib
             with mock.patch.dict(os.environ, {"OMNIXPU_DYNAMIC_VRAM_INTER_TILE_RECLAIM": "0"}, clear=False):

@@ -528,9 +528,17 @@ def _finalize_active_non_dynamic_context(dev_idx: int) -> None:
 
 
 def _inter_tile_safe_floor(total_vram: int) -> int:
+    """Target free VRAM floor once inter-tile reclaim is triggered."""
     if total_vram > 0:
         return max(512 * _MIB, min(3072 * _MIB, int(total_vram * 0.12)))
     return 1024 * _MIB
+
+
+def _inter_tile_trigger_floor(total_vram: int) -> int:
+    """Emergency free-VRAM threshold for triggering inter-tile reclaim without UR pressure."""
+    if total_vram > 0:
+        return max(512 * _MIB, min(1024 * _MIB, int(total_vram * 0.04)))
+    return 512 * _MIB
 
 
 def _resolve_model_management(active_ctx=None):
@@ -1127,6 +1135,19 @@ def _xpu_ur_hook_snapshot():
         return None
 
 
+def _ur_pressure_event_count() -> int | None:
+    """Return cumulative UR-hook allocation pressure count, or None if unavailable."""
+    hook = _xpu_ur_hook_snapshot()
+    if not isinstance(hook, dict) or not hook:
+        return None
+    return (
+        int(hook.get("direct_pressure_calls", 0))
+        + int(hook.get("retry_eviction_calls", 0))
+        + int(hook.get("synthetic_oom_calls", 0))
+        + int(hook.get("runtime_oom_calls", 0))
+    )
+
+
 def _vbar_metrics(vbar):
     if vbar is None:
         return None
@@ -1373,7 +1394,7 @@ def _patch_model_patcher_get_free_memory(
     return True
 
 
-def _after_tile_step(f_args):
+def _after_tile_step(f_args, pre_pressure=None):
     try:
         active_ctx = None
         if _ACTIVE_NON_DYNAMIC_CONTEXT:
@@ -1416,9 +1437,17 @@ def _after_tile_step(f_args):
         if total_vram <= 0 and mm is not None:
             total_vram = _device_total_vram(mm, device)
 
+        ur_pressure = False
+        if pre_pressure is not None:
+            post_pressure = _ur_pressure_event_count()
+            ur_pressure = post_pressure is not None and post_pressure > pre_pressure
+
+        trigger_floor = _inter_tile_trigger_floor(total_vram)
         safe_floor = _inter_tile_safe_floor(total_vram)
-        if free_before >= safe_floor:
+        if not ur_pressure and free_before >= trigger_floor:
             return
+
+        reason = "ur_pressure" if ur_pressure else "low_free"
 
         cache_flushed = False
         reusable = max(0, cur_rsv - cur_alloc)
@@ -1462,10 +1491,13 @@ def _after_tile_step(f_args):
         if cache_flushed or vbar_reclaimed > 0:
             log.info(
                 "[OmniXPU] DynamicVRAM inter-tile reclaim: device=xpu:%d "
-                "free=%.1f->%.1fMiB floor=%.1fMiB vbar_reclaimed=%.1fMiB cache_flushed=%d",
+                "reason=%s free=%.1f->%.1fMiB trigger=%.1fMiB floor=%.1fMiB "
+                "vbar_reclaimed=%.1fMiB cache_flushed=%d",
                 dev_idx,
+                reason,
                 free_before / _MIB,
                 free_after / _MIB,
+                trigger_floor / _MIB,
                 safe_floor / _MIB,
                 vbar_reclaimed / _MIB,
                 1 if cache_flushed else 0,
@@ -1473,10 +1505,13 @@ def _after_tile_step(f_args):
         else:
             log.debug(
                 "[OmniXPU] DynamicVRAM inter-tile reclaim: device=xpu:%d "
-                "free=%.1f->%.1fMiB floor=%.1fMiB vbar_reclaimed=0.0MiB cache_flushed=0",
+                "reason=%s free=%.1f->%.1fMiB trigger=%.1fMiB floor=%.1fMiB "
+                "vbar_reclaimed=0.0MiB cache_flushed=0",
                 dev_idx,
+                reason,
                 free_before / _MIB,
                 free_after / _MIB,
+                trigger_floor / _MIB,
                 safe_floor / _MIB,
             )
     except Exception as exc:
@@ -1505,8 +1540,9 @@ def _patch_tiled_scale_multidim(utils_mod=None):
             return original(samples, function, *args, **kwargs)
 
         def guarded_function(*f_args, **f_kwargs):
+            pre_pressure = _ur_pressure_event_count()
             result = function(*f_args, **f_kwargs)
-            _after_tile_step(f_args)
+            _after_tile_step(f_args, pre_pressure=pre_pressure)
             return result
 
         return original(samples, guarded_function, *args, **kwargs)
