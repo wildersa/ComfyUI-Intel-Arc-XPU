@@ -2,6 +2,18 @@
 
 All notable changes to **ComfyUI-Intel-Arc-XPU** are documented in this file.
 
+## [0.2.11] - 2026-12-02
+
+Adds native Intel Arc B70 XMX 3D neighborhood attention (na3d) via omni_xpu_kernel 0.2.0b4 and the updated comfy_kitchen_xpu_runtime 0.2.41 provider, cutting LTX-2.5 1280x704 5s end-to-end video generation from 67.26s to 37.44s warm (82.60s cold) and VAE decode+save from ~44.9s to ~16.4s warm with zero eager fallback. Also adds an installed-artifact hash guard for comfy_kitchen_xpu_runtime and aligns ComfyUI v0.47+ environments back to comfy-kitchen==0.2.41; existing users should close ComfyUI and re-run install.ps1 when upgrading.
+
+### Changed
+- **Updated `omni_xpu_kernel-0.2.0b4+torch213.bmg-cp313-cp313-win_amd64.whl` (`wheels/`, `SHA256SUMS.txt`, `install.py`, `install.ps1`, `THIRD_PARTY_NOTICES.md`):** built from upstream [`intel/llm-scaler@68287c6`](https://github.com/intel/llm-scaler/commit/68287c615b0878fd72cc18beaeab1f9177e59555) (PR [`#804`](https://github.com/intel/llm-scaler/pull/804)), adding native Intel Arc B70 XMX kernels for 3D neighborhood attention (`na3d`).
+- **Updated `comfy_kitchen_xpu_runtime-0.2.41-py3-none-any.whl` (`wheels/`, `SHA256SUMS.txt`, `install.py`, `install.ps1`, `THIRD_PARTY_NOTICES.md`):** rebuilt from upstream [`xiangyuT/comfy-kitchen-xpu@8e566e3`](https://github.com/xiangyuT/comfy-kitchen-xpu/commit/8e566e358f7cca15981f859b033597e362552fc6) (PR [`#19`](https://github.com/xiangyuT/comfy-kitchen-xpu/pull/19) and PR [`#20`](https://github.com/xiangyuT/comfy-kitchen-xpu/pull/20)), dispatching B70 `na3d` directly through native kernel capabilities.
+- **Installed-artifact hash guard for `comfy-kitchen-xpu-runtime` (`install.py`, `install.ps1`, `tests/test_extension_contracts.py`):** added `comfy_kitchen_xpu_runtime/provider.json` SHA-256 verification to `EXPECTED_INSTALLED_ARTIFACTS` and `install.ps1` so `v0.2.10` installations at `0.2.41` automatically pick up the rebuilt provider wheel when upgrading.
+- **LTX-2.5 5s / 121f decode & end-to-end speedup (`README.md`, `benchmarks/README.md`):** on Windows 11 Intel Arc Pro B70 (`1280×704`), `CausalDiffusionVAE` decode + `h264_qsv` save drops from `~44.9s` (`v0.2.8` `na3d_eager`) to `~17.4s` cold / `~16.4s` warm with `0` `na3d_eager` fallback, reducing end-to-end runtime from `105.46s`/`107.99s` cold and `67.26s` warm to **`82.60s` cold · `37.44s` warm** (cached TE).
+- **ComfyUI `v0.47+` `comfy-kitchen==0.2.41` compatibility handling (`install.py`, `install.ps1`, `README.md`, `pyproject.toml`):** ComfyUI `v0.47+` updates `requirements.txt` to `comfy-kitchen==0.2.42`, whereas `comfy-kitchen-xpu-runtime` currently accepts only `0.2.41` (logging `[OmniXPU] runtime provider rejected` on `0.2.42`). The installers detect and realign `comfy-kitchen` back to `0.2.41` (`--no-deps`), and `README.md` adds a prominent warning with recovery steps and explains that ComfyUI's startup `0.2.41 < 0.2.42` warning can be ignored until upstream syncs `0.2.42`.
+- **Condensed `README.md`:** trimmed main README benchmark highlights and installation/troubleshooting sections, moved Log Signature troubleshooting into a collapsible `<details>` block, and updated healthy verification log output to `0.2.0b4+torch213.bmg`.
+
 ## [0.2.10] - 2026-11-30
 
 Includes the upstream Windows XPU 1x VRAM accounting fix in the bundled comfy_aimdo_xpu_runtime-0.6.0 wheel and eliminates unnecessary PyTorch cache flushes during healthy tiled VAE decodes (~6s faster LTX-2.5 decode with 83% fewer allocator churn bytes). Existing v0.2.x users should reinstall the updated comfy_aimdo_xpu_runtime-0.6.0 wheel once (with ComfyUI closed) when upgrading.

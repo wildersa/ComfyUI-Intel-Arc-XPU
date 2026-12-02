@@ -167,6 +167,19 @@ class ExtensionContractTests(unittest.TestCase):
         self.assertIn("CONFLICT:", msg)
         hashes = inst.resolve_expected_hashes(REPO_ROOT)
         self.assertIn("comfy_aimdo_xpu_runtime-0.6.0-cp39-abi3-win_amd64.whl", hashes)
+        self.assertIn("comfy_kitchen_xpu_runtime-0.2.41-py3-none-any.whl", hashes)
+        for _, _, filename, sha in inst.WHEEL_SPECS:
+            self.assertEqual(hashes[filename], sha)
+
+        # ComfyUI v0.47+ bumps comfy-kitchen to 0.2.42; planner must realign back to 0.2.41.
+        drifted = {
+            **dict(inst.OFFICIAL_PACKAGES),
+            "comfy-kitchen": "0.2.42",
+            **{dist: ver for dist, ver, _, _ in inst.WHEEL_SPECS},
+        }
+        off_drift, whl_drift = inst.plan_installations(installed_versions=drifted)
+        self.assertEqual(off_drift, [("comfy-kitchen", "0.2.41")])
+        self.assertEqual(whl_drift, [])
 
     def test_installer_native_artifact_sha256_planning_and_wheel_consistency(self):
         import contextlib
@@ -185,35 +198,46 @@ class ExtensionContractTests(unittest.TestCase):
             expected_dll_sha,
             "a7e894fad256d409680f71ae9e1a9290d2f328b38781aba73dbadcedd8816f5f",
         )
+        kitchen_rel_path, expected_kitchen_sha = inst.EXPECTED_INSTALLED_ARTIFACTS["comfy-kitchen-xpu-runtime"]
+        self.assertEqual(kitchen_rel_path, "comfy_kitchen_xpu_runtime/provider.json")
 
         all_matching = {
             **dict(inst.OFFICIAL_PACKAGES),
             **{dist: ver for dist, ver, _, _ in inst.WHEEL_SPECS},
         }
-        aimdo_wheel_entry = (
-            "comfy-aimdo-xpu-runtime",
-            "0.6.0",
-            "comfy_aimdo_xpu_runtime-0.6.0-cp39-abi3-win_amd64.whl",
-        )
+        expected_artifact_hashes = {
+            dist: sha for dist, (_, sha) in inst.EXPECTED_INSTALLED_ARTIFACTS.items()
+        }
+        wheel_entries = {
+            dist: (dist, ver, fname) for dist, ver, fname, _ in inst.WHEEL_SPECS
+        }
+        aimdo_wheel_entry = wheel_entries["comfy-aimdo-xpu-runtime"]
+        kitchen_wheel_entry = wheel_entries["comfy-kitchen-xpu-runtime"]
 
-        # Matching version + matching native DLL hash skips reinstall.
+        # Matching versions + matching artifact hashes skip reinstall.
         self.assertEqual(
             inst.plan_installations(
                 installed_versions=all_matching,
-                installed_artifact_hashes={"comfy-aimdo-xpu-runtime": expected_dll_sha},
+                installed_artifact_hashes=expected_artifact_hashes,
             ),
             ([], []),
         )
 
-        # Matching version (0.6.0) + stale DLL hash or None schedules reinstall.
+        # Matching version + stale artifact hash or None schedules reinstall for that wheel only.
         stale_sha = "b1850393799d9f1d3e70a47754564737173f0adef4a699ca3b41f27e5aba1ca3"
-        for bad_hash in (stale_sha, None):
-            off, whl = inst.plan_installations(
-                installed_versions=all_matching,
-                installed_artifact_hashes={"comfy-aimdo-xpu-runtime": bad_hash},
-            )
-            self.assertEqual(off, [])
-            self.assertEqual(whl, [aimdo_wheel_entry])
+        for dist_name, target_entry in (
+            ("comfy-aimdo-xpu-runtime", aimdo_wheel_entry),
+            ("comfy-kitchen-xpu-runtime", kitchen_wheel_entry),
+        ):
+            for bad_hash in (stale_sha, None):
+                hashes_case = dict(expected_artifact_hashes)
+                hashes_case[dist_name] = bad_hash
+                off, whl = inst.plan_installations(
+                    installed_versions=all_matching,
+                    installed_artifact_hashes=hashes_case,
+                )
+                self.assertEqual(off, [])
+                self.assertEqual(whl, [target_entry])
 
         # Backward compatibility: passing only installed_versions never probes the filesystem.
         with mock.patch.object(
@@ -230,7 +254,7 @@ class ExtensionContractTests(unittest.TestCase):
         ):
             off_live, whl_live = inst.plan_installations()
             self.assertEqual(off_live, [])
-            self.assertEqual(whl_live, [aimdo_wheel_entry])
+            self.assertEqual(whl_live, [kitchen_wheel_entry, aimdo_wheel_entry])
 
         # get_installed_artifact_sha256 handles missing packages/files and computes hashes on real files.
         with mock.patch.object(
@@ -278,20 +302,30 @@ class ExtensionContractTests(unittest.TestCase):
         self.assertIn("Close ComfyUI", out_txt)
         self.assertIn("--force-reinstall --no-deps", out_txt)
 
-        # install.ps1 and local wheel must agree on the expected aimdo_xpu.dll path and SHA-256.
+        # install.ps1 and local wheels must agree on all wheel SHA-256s and installed artifact hashes.
         ps1_txt = (REPO_ROOT / "install.ps1").read_text(encoding="utf-8")
-        rel_match = re.search(r'ArtifactRelPath\s*=\s*"([^"]+)"', ps1_txt)
-        sha_match = re.search(r'ArtifactSha256\s*=\s*"([0-9a-fA-F]{64})"', ps1_txt)
-        self.assertIsNotNone(rel_match)
-        self.assertIsNotNone(sha_match)
-        self.assertEqual(rel_match.group(1), rel_path)
-        self.assertEqual(sha_match.group(1).lower(), expected_dll_sha)
+        self.assertIn(f'ReleaseTag = "{inst.TAG_NAME}"', ps1_txt)
+        for dist_name, _, fname, wheel_sha in inst.WHEEL_SPECS:
+            self.assertIn(fname, ps1_txt)
+            self.assertIn(wheel_sha, ps1_txt)
+            whl_path = REPO_ROOT / "wheels" / fname
+            if whl_path.is_file():
+                self.assertEqual(inst.compute_sha256(whl_path), wheel_sha)
 
-        whl_path = REPO_ROOT / "wheels" / aimdo_wheel_entry[2]
-        if whl_path.is_file():
-            with zipfile.ZipFile(whl_path, "r") as zf:
-                actual_dll_sha = hashlib.sha256(zf.read(rel_path)).hexdigest().lower()
-            self.assertEqual(actual_dll_sha, expected_dll_sha)
+        ps1_artifacts = dict(
+            re.findall(
+                r'ArtifactRelPath\s*=\s*"([^"]+)"\s*\r?\n\s*ArtifactSha256\s*=\s*"([0-9a-fA-F]{64})"',
+                ps1_txt,
+            )
+        )
+        for dist_name, (art_rel, art_sha) in inst.EXPECTED_INSTALLED_ARTIFACTS.items():
+            self.assertIn(art_rel, ps1_artifacts)
+            self.assertEqual(ps1_artifacts[art_rel].lower(), art_sha.lower())
+            whl_path = REPO_ROOT / "wheels" / wheel_entries[dist_name][2]
+            if whl_path.is_file():
+                with zipfile.ZipFile(whl_path, "r") as zf:
+                    actual_art_sha = hashlib.sha256(zf.read(art_rel)).hexdigest().lower()
+                self.assertEqual(actual_art_sha, art_sha.lower())
 
     def test_te_long_sdpa_bf16_routes_only_long_xpu_float32_and_preserves_gqa(self):
         import contextlib

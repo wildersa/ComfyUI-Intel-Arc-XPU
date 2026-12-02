@@ -3,7 +3,7 @@ param(
     [string]$ComfyPath = "",
     [switch]$Yes,
     [switch]$DryRun,
-    [string]$ReleaseTag = "v0.2.10"
+    [string]$ReleaseTag = "v0.2.11"
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,15 +20,17 @@ $ReleaseBaseUrl = "https://github.com/$RepoSlug/releases/download/$ReleaseTag"
 $WheelSpecs = @(
     @{
         Dist = "omni-xpu-kernel"
-        Version = "0.2.0b3+torch213.bmg"
-        File = "omni_xpu_kernel-0.2.0b3+torch213.bmg-cp313-cp313-win_amd64.whl"
-        Sha256 = "a5f3d152bce545c517a2e8f1db958c3c14d67238e7467cfa89bbbb859cb9fd25"
+        Version = "0.2.0b4+torch213.bmg"
+        File = "omni_xpu_kernel-0.2.0b4+torch213.bmg-cp313-cp313-win_amd64.whl"
+        Sha256 = "bb2c36574d9a807dcca4ecf24d270bc90546e0f510e91212c0ced99caf679f19"
     },
     @{
         Dist = "comfy-kitchen-xpu-runtime"
         Version = "0.2.41"
         File = "comfy_kitchen_xpu_runtime-0.2.41-py3-none-any.whl"
-        Sha256 = "638756e43526542b625d5a81717bc0721f503e53240416479b42922cde52c605"
+        Sha256 = "311aa5d248c02cf1c6763e7eb867a09751c8966ee184553bbfc47a0a3b184a54"
+        ArtifactRelPath = "comfy_kitchen_xpu_runtime/provider.json"
+        ArtifactSha256 = "5952a7012977256e08d0d2c9bb9cd783326a0abf3f1ca02ed274df7f562dd8fb"
     },
     @{
         Dist = "comfy-aimdo-xpu-runtime"
@@ -450,6 +452,10 @@ print(json.dumps({
         'comfy-aimdo-xpu-runtime': ver('comfy-aimdo-xpu-runtime'),
     },
     'installed_artifacts': {
+        'comfy-kitchen-xpu-runtime': artifact_sha(
+            'comfy-kitchen-xpu-runtime',
+            'comfy_kitchen_xpu_runtime/provider.json',
+        ),
         'comfy-aimdo-xpu-runtime': artifact_sha(
             'comfy-aimdo-xpu-runtime',
             'comfy_aimdo_xpu_runtime/_vendor/comfy_aimdo/aimdo_xpu.dll',
@@ -513,6 +519,7 @@ foreach ($w in $WheelSpecs) {
             Target = $w.Version
             File = $w.File
             Sha256 = $w.Sha256
+            ArtifactRelPath = if ($w.ContainsKey("ArtifactRelPath")) { $w.ArtifactRelPath } else { "" }
             LocalPath = $localWhl
             Source = $sourceLabel
         }
@@ -539,11 +546,16 @@ if ($officialTodo.Count -eq 0 -and $wheelsTodo.Count -eq 0) {
     Write-Host "  Python Packages: All 5 target packages already at exact versions (skipping reinstall)"
 } else {
     foreach ($o in $officialTodo) {
-        Write-Host ("  - Install {0}=={1} (current: {2})" -f $o.Dist, $o.Target, $(if ($o.Current) { $o.Current } else { "not installed" }))
+        $extraNote = ""
+        if ($o.Dist -eq "comfy-kitchen" -and $o.Current -and ($o.Current -ne $o.Target)) {
+            $extraNote = " -> aligning back for comfy-kitchen-xpu-runtime compatibility (ComfyUI v0.47+ bumps to 0.2.42)"
+        }
+        Write-Host ("  - Install {0}=={1} (current: {2}){3}" -f $o.Dist, $o.Target, $(if ($o.Current) { $o.Current } else { "not installed" }), $extraNote)
     }
     foreach ($w in $wheelsTodo) {
         $curLabel = if ($w.Current -eq $w.Target) {
-            "$($w.Current), outdated native DLL"
+            $artifactTag = if ($w.ArtifactRelPath -like "*.dll") { "outdated native DLL" } else { "outdated wheel artifact" }
+            "$($w.Current), $artifactTag"
         } elseif ($w.Current) {
             $w.Current
         } else {
@@ -593,11 +605,18 @@ $uvExe = Find-UvExecutable -PythonExe $layout.PythonExe
 if ($officialTodo.Count -gt 0) {
     $officialArgs = @()
     $needForceOfficial = $false
+    $realignedKitchen = $false
     foreach ($o in $officialTodo) {
         $officialArgs += "$($o.Dist)==$($o.Target)"
         if ($o.Current) { $needForceOfficial = $true }
+        if ($o.Dist -eq "comfy-kitchen" -and $o.Current -and ($o.Current -ne $o.Target)) {
+            $realignedKitchen = $true
+        }
     }
     Invoke-PackageInstall -PythonExe $layout.PythonExe -UvExe $uvExe -Targets $officialArgs -ForceReinstall $needForceOfficial
+    if ($realignedKitchen) {
+        Write-WarnMsg "Aligned comfy-kitchen back to 0.2.41 for comfy-kitchen-xpu-runtime compatibility. Ignore ComfyUI's startup '0.2.41 < 0.2.42' check warning until upstream syncs 0.2.42, and re-run .\install.ps1 if a later 'pip install -r requirements.txt' updates it."
+    }
 }
 
 if ($wheelsTodo.Count -gt 0) {

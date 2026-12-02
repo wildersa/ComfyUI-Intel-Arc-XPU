@@ -1,4 +1,4 @@
-"""ComfyUI Manager / CLI installer for ComfyUI-Intel-Arc-XPU (v0.2.10)."""
+"""ComfyUI Manager / CLI installer for ComfyUI-Intel-Arc-XPU (v0.2.11)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 
-TAG_NAME = "v0.2.10"
+TAG_NAME = "v0.2.11"
 REPO_SLUG = "wildersa/ComfyUI-Intel-Arc-XPU"
 RELEASE_BASE_URL = f"https://github.com/{REPO_SLUG}/releases/download/{TAG_NAME}"
 
@@ -33,15 +33,15 @@ OFFICIAL_PACKAGES: Tuple[Tuple[str, str], ...] = (
 WHEEL_SPECS: Tuple[Tuple[str, str, str, str], ...] = (
     (
         "omni-xpu-kernel",
-        "0.2.0b3+torch213.bmg",
-        "omni_xpu_kernel-0.2.0b3+torch213.bmg-cp313-cp313-win_amd64.whl",
-        "a5f3d152bce545c517a2e8f1db958c3c14d67238e7467cfa89bbbb859cb9fd25",
+        "0.2.0b4+torch213.bmg",
+        "omni_xpu_kernel-0.2.0b4+torch213.bmg-cp313-cp313-win_amd64.whl",
+        "bb2c36574d9a807dcca4ecf24d270bc90546e0f510e91212c0ced99caf679f19",
     ),
     (
         "comfy-kitchen-xpu-runtime",
         "0.2.41",
         "comfy_kitchen_xpu_runtime-0.2.41-py3-none-any.whl",
-        "638756e43526542b625d5a81717bc0721f503e53240416479b42922cde52c605",
+        "311aa5d248c02cf1c6763e7eb867a09751c8966ee184553bbfc47a0a3b184a54",
     ),
     (
         "comfy-aimdo-xpu-runtime",
@@ -52,6 +52,10 @@ WHEEL_SPECS: Tuple[Tuple[str, str, str, str], ...] = (
 )
 
 EXPECTED_INSTALLED_ARTIFACTS: Dict[str, Tuple[str, str]] = {
+    "comfy-kitchen-xpu-runtime": (
+        "comfy_kitchen_xpu_runtime/provider.json",
+        "5952a7012977256e08d0d2c9bb9cd783326a0abf3f1ca02ed274df7f562dd8fb",
+    ),
     "comfy-aimdo-xpu-runtime": (
         "comfy_aimdo_xpu_runtime/_vendor/comfy_aimdo/aimdo_xpu.dll",
         "a7e894fad256d409680f71ae9e1a9290d2f328b38781aba73dbadcedd8816f5f",
@@ -269,7 +273,7 @@ def download_file(url: str, dest_path: Path) -> None:
     """Download a release asset to dest_path atomically."""
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "ComfyUI-Intel-Arc-XPU-Installer/0.2.10"},
+        headers={"User-Agent": "ComfyUI-Intel-Arc-XPU-Installer/0.2.11"},
     )
     tmp_path = dest_path.with_suffix(dest_path.suffix + ".part")
     try:
@@ -327,7 +331,7 @@ def print_post_install_reminders(custom_nodes_dir: Optional[Path] = None) -> Non
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="ComfyUI-Intel-Arc-XPU v0.2.10 installer")
+    parser = argparse.ArgumentParser(description="ComfyUI-Intel-Arc-XPU v0.2.11 installer")
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -350,7 +354,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not official_needed and not wheels_needed:
         print(
             "[ComfyUI-Intel-Arc-XPU] All target packages (comfy-aimdo==0.6.0, "
-            "comfy-kitchen==0.2.41, omni-xpu-kernel==0.2.0b3+torch213.bmg, "
+            "comfy-kitchen==0.2.41, omni-xpu-kernel==0.2.0b4+torch213.bmg, "
             "comfy-kitchen-xpu-runtime==0.2.41, comfy-aimdo-xpu-runtime==0.6.0) "
             "are already installed; skipping reinstall."
         )
@@ -361,16 +365,32 @@ def main(argv: Optional[List[str]] = None) -> int:
     local_wheels_dir = repo_dir / "wheels"
 
     print("[ComfyUI-Intel-Arc-XPU] Planned installs:")
+    realigning_kitchen = False
     for dist_name, target_ver in official_needed:
-        print(f"  - {dist_name}=={target_ver}")
+        cur_ver = get_installed_version(dist_name)
+        if dist_name == "comfy-kitchen" and cur_ver and cur_ver != target_ver:
+            realigning_kitchen = True
+            print(
+                f"  - {dist_name}=={target_ver} (current: {cur_ver}; aligning back "
+                f"to {target_ver} for comfy-kitchen-xpu-runtime compatibility)"
+            )
+        else:
+            print(f"  - {dist_name}=={target_ver}")
     for dist_name, target_ver, filename in wheels_needed:
         source = "local wheels/" if (local_wheels_dir / filename).is_file() else RELEASE_BASE_URL
         note = ""
         if get_installed_version(dist_name) == target_ver and dist_name in EXPECTED_INSTALLED_ARTIFACTS:
-            note = " [outdated native DLL]"
+            rel_path, _ = EXPECTED_INSTALLED_ARTIFACTS[dist_name]
+            note = " [outdated native DLL]" if rel_path.endswith(".dll") else " [outdated wheel artifact]"
         print(f"  - {dist_name}=={target_ver}{note} ({filename} from {source})")
 
     if args.dry_run:
+        if realigning_kitchen:
+            print(
+                "[ComfyUI-Intel-Arc-XPU] Note: ComfyUI v0.47+ upgrades comfy-kitchen to 0.2.42, "
+                "which comfy-kitchen-xpu-runtime does not accept yet. Running install.py will "
+                "align comfy-kitchen back to 0.2.41 (--no-deps)."
+            )
         print("[ComfyUI-Intel-Arc-XPU] Dry run complete; no changes made.")
         print_post_install_reminders(repo_dir.parent)
         return 0
@@ -386,6 +406,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
         print(f"[ComfyUI-Intel-Arc-XPU] Running: {' '.join(cmd)}")
         subprocess.run(cmd, check=True)
+        if realigning_kitchen:
+            print(
+                "[ComfyUI-Intel-Arc-XPU] Aligned comfy-kitchen back to 0.2.41. "
+                "Ignore ComfyUI's startup '0.2.41 < 0.2.42' warning until upstream syncs 0.2.42; "
+                "re-run install.py / install.ps1 if a later 'pip install -r requirements.txt' updates it."
+            )
 
     if wheels_needed:
         with tempfile.TemporaryDirectory(prefix="omnixpu_wheels_") as tmp:

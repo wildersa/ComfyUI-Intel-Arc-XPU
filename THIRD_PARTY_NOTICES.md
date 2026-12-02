@@ -1,6 +1,6 @@
 # Third-Party Notices and Licenses
 
-This repository packages Windows-ready Intel Arc XPU (`xpu`) integration for ComfyUI, combining upstream `ComfyUI-OmniXPU` with bundled Windows binary wheels in [`wheels/`](./wheels) (and mirrored in GitHub Release `v0.2.10`).
+This repository packages Windows-ready Intel Arc XPU (`xpu`) integration for ComfyUI, combining upstream `ComfyUI-OmniXPU` with bundled Windows binary wheels in [`wheels/`](./wheels) (and mirrored in GitHub Release `v0.2.11`).
 
 - Repository custom-node code and installer scripts: **Apache License 2.0** ([`LICENSE`](./LICENSE) / [`LICENSE-APACHE-2.0.txt`](./LICENSE-APACHE-2.0.txt))
 - `comfy-aimdo-xpu-runtime` bundled wheel: **GNU General Public License v3.0 (GPL-3.0)** ([`LICENSE-GPL-3.0.txt`](./LICENSE-GPL-3.0.txt))
@@ -10,10 +10,10 @@ This repository packages Windows-ready Intel Arc XPU (`xpu`) integration for Com
 ## 1. `intel/llm-scaler` (`ComfyUI-OmniXPU` & `omni_xpu_kernel`)
 
 - **Upstream Repository:** <https://github.com/intel/llm-scaler>
-- **Source Revision:** `1101fd71e10757e90bb6aae0eddbe1aea6317bb3`
+- **Source Revision:** `68287c615b0878fd72cc18beaeab1f9177e59555` (`0.2.0b4`, including PR `#804`; custom-node adapters from `1101fd71e10757e90bb6aae0eddbe1aea6317bb3`)
 - **License:** Apache License, Version 2.0 ([`LICENSE-APACHE-2.0.txt`](./LICENSE-APACHE-2.0.txt))
 
-### Bundled Notices inside `omni_xpu_kernel-0.2.0b3+torch213.bmg-cp313-cp313-win_amd64.whl`
+### Bundled Notices inside `omni_xpu_kernel-0.2.0b4+torch213.bmg-cp313-cp313-win_amd64.whl`
 
 1. **Strata (MIT License)** — `omni_xpu_kernel/licenses/Strata-MIT.txt`
    - Copyright (c) 2026 Niko1221 and the Strata contributors
@@ -40,7 +40,7 @@ This repository packages Windows-ready Intel Arc XPU (`xpu`) integration for Com
 ## 2. `xiangyuT/comfy-kitchen-xpu` (`comfy_kitchen_xpu_runtime`)
 
 - **Upstream Repository:** <https://github.com/xiangyuT/comfy-kitchen-xpu>
-- **Source Revision:** `f27f58782c51b6ab314b4cc0f6e65c8a6bafa277` (`0.2.41`)
+- **Source Revision:** `8e566e358f7cca15981f859b033597e362552fc6` (`0.2.41`, including PRs `#19` and `#20`)
 - **License:** Apache License, Version 2.0, Copyright (c) 2025 Comfy Org. All rights reserved.
 - **Third-Party Notices (from upstream `NOTICE`):**
   - **PyTorch** — Copyright (c) 2016-present, Meta Platforms, Inc. and PyTorch contributors (BSD-3-Clause)
