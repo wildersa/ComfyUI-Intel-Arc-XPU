@@ -12,7 +12,7 @@
 > **Hardware & Compatibility Scope (Experimental):** Validated primarily on **Windows 11 x64** with **Intel Arc Pro B70 (`32 GB`, Battlemage / `bmg`)**, **Python `3.13`**, and **`torch==2.13.0+xpu`**. Other Intel Arc SKUs (`B580`, `B50`, `B60`, Alchemist, iGPUs) include defensive memory guards but are not hardware-validated here.
 
 > [!WARNING]
-> **ComfyUI v0.47+ (`comfy-kitchen==0.2.42`):** ComfyUI v0.47+ bumps `requirements.txt` to `comfy-kitchen==0.2.42`, while `comfy-kitchen-xpu-runtime` currently accepts only **`0.2.41`** and logs `[OmniXPU] runtime provider rejected` if `0.2.42` is installed. Fix by re-running `.\install.ps1` with ComfyUI closed (or `pip install --force-reinstall --no-deps comfy-kitchen==0.2.41`, and pin `comfy-kitchen==0.2.41` in `requirements.txt` if using `pip install -r`). Ignore ComfyUI's startup `0.2.41 < 0.2.42` warning until upstream syncs `0.2.42`.
+> **ComfyUI v0.47+ (`comfy-kitchen==0.2.42`):** ComfyUI v0.47+ bumps `requirements.txt` to `comfy-kitchen==0.2.42`, while `comfy-kitchen-xpu-runtime` currently accepts only **`0.2.41`** and logs `[OmniXPU] runtime provider rejected` if `0.2.42` is installed. Fix by closing ComfyUI and running `.\install.ps1` inside `<ComfyUI>\custom_nodes\ComfyUI-Intel-Arc-XPU` (or `<ComfyUI_Python>\python.exe -m pip install --force-reinstall --no-deps comfy-kitchen==0.2.41`, and pinning `comfy-kitchen==0.2.41` in `requirements.txt` if using `pip install -r`). Ignore ComfyUI's startup `0.2.41 < 0.2.42` warning until upstream syncs `0.2.42`.
 
 ## 1. Benchmarks & Telemetry
 
@@ -40,15 +40,18 @@ Requires **Windows 11 x64**, **Python `3.13`**, and **`torch==2.13.0+xpu`** in y
 
 ## 3. Installation
 
-Choose **one** option (remove any legacy `custom_nodes/comfyui-xpu-backend` first):
+Choose **one** option (remove any legacy `custom_nodes/comfyui-xpu-backend` folder first):
 
-- **Option A — PowerShell All-in-One *(Recommended)*:** clones/installs extension + SHA-256-verified `.whl` binaries (auto-detects ComfyUI, or pass `-ComfyPath "<path>"`):
+- **Option A — All-in-One PowerShell *(Recommended)*:** downloads everything (extension + SHA-256-verified `.whl` binaries), copies the node into `<ComfyUI>\custom_nodes\ComfyUI-Intel-Arc-XPU`, and auto-detects your ComfyUI folder (or pass `.\install.ps1 -ComfyPath "<path>"`):
   ```powershell
   git clone https://github.com/wildersa/ComfyUI-Intel-Arc-XPU.git; cd ComfyUI-Intel-Arc-XPU; .\install.ps1
   ```
-- **Option B — ComfyUI Manager (Git URL):** set `allow_git_url_install = True` in `<ComfyUI>\user\__manager\config.ini`, install `https://github.com/wildersa/ComfyUI-Intel-Arc-XPU.git`, and restart ComfyUI (`install.py` runs automatically).
-- **Option C — ComfyUI Manager Registry:** install `ComfyUI Intel Arc XPU (OmniXPU Windows)` (`comfyui-intel-arc-xpu`), then run `.\install.ps1` with ComfyUI closed to install the native `.whl` binaries (excluded from Registry packs).
-- **Upgrading:** pull/update via Manager and restart for Python-only updates. For updates with new `.whl` binaries (e.g., **`v0.2.11`**), update first, **close ComfyUI completely** (Windows locks `aimdo_xpu.dll`), and re-run `.\install.ps1` — it checks versions and installed artifact hashes and reinstalls only outdated wheels.
+- **Option B — ComfyUI Manager (Git URL):** set `allow_git_url_install = True` in `<ComfyUI>\user\__manager\config.ini`, install `https://github.com/wildersa/ComfyUI-Intel-Arc-XPU.git`, and restart ComfyUI (`install.py` runs automatically from `<ComfyUI>\custom_nodes\ComfyUI-Intel-Arc-XPU`).
+- **Option C — ComfyUI Manager Registry *(needs manual wheel step)*:** Registry packages exclude `install.ps1` and `.whl` binaries. Prefer **Option A** above on Windows; if you installed from the Registry (`custom_nodes\comfyui-intel-arc-xpu`), close ComfyUI and install the `.whl` files from the [Releases](https://github.com/wildersa/ComfyUI-Intel-Arc-XPU/releases) page via `pip` into your ComfyUI Python (or uninstall the Registry copy and run **Option A** to avoid duplicate folders).
+
+**Upgrading:** For Python-only updates, update via Manager and restart. When a release updates `.whl` binaries (e.g. **`v0.2.11`**) or ComfyUI `v0.47+` overwrites `comfy-kitchen`, **close ComfyUI completely** (Windows locks `aimdo_xpu.dll`), then:
+- **Option A / B users:** run `cd "<ComfyUI>\custom_nodes\ComfyUI-Intel-Arc-XPU"; .\install.ps1` (it checks versions and artifact hashes and reinstalls only outdated wheels).
+- **Registry (Option C) users:** install the updated wheels from [Releases](https://github.com/wildersa/ComfyUI-Intel-Arc-XPU/releases) via `pip --force-reinstall --no-deps` (or switch to **Option A**).
 
 ## 4. Launch Flags & Attention Backend
 
@@ -82,9 +85,9 @@ DynamicVRAM support detected and enabled
 
 | Log Signature | Meaning / Fix |
 | --- | --- |
-| `[OmniXPU] runtime provider rejected: official comfy-kitchen 0.2.42 is incompatible` | ComfyUI v0.47+ bumped `comfy-kitchen` to `0.2.42`; close ComfyUI and re-run `.\install.ps1` (or `pip install --force-reinstall --no-deps comfy-kitchen==0.2.41`). |
+| `[OmniXPU] runtime provider rejected: official comfy-kitchen 0.2.42 is incompatible` | ComfyUI v0.47+ bumped `comfy-kitchen` to `0.2.42`; close ComfyUI and run `cd "<ComfyUI>\custom_nodes\ComfyUI-Intel-Arc-XPU"; .\install.ps1` (or `pip install --force-reinstall --no-deps comfy-kitchen==0.2.41`). |
 | `[OmniXPU] CONFLICT: ... requires ... torch==2.13.0+xpu` | Incompatible Python/PyTorch build; install `torch==2.13.0+xpu` on Python `3.13`. |
-| `Native Windows XPU runtime binaries (omni_xpu_kernel) are not installed` | Registry install missing the extra binary step; run `.\install.ps1` / `install.py`. |
+| `Native Windows XPU runtime binaries (omni_xpu_kernel) are not installed` | Registry install missing the `.whl` binaries; install the wheels from [Releases](https://github.com/wildersa/ComfyUI-Intel-Arc-XPU/releases) via `pip`, or switch to **Option A**. |
 | `XPU out of memory` *(without `DynamicVRAM support detected and enabled`)* | Add `--enable-dynamic-vram --reserve-vram 1` (or `2` with display) to launch flags. |
 | `experimental capability-driven BMG D128 CUTE route enabled` | `OMNI_ATTN_BACKEND=cute` hit an experimental route; revert to `torch` if artifacts occur. |
 | `Attention backend 'comfy kitchen attention' is unavailable; using PyTorch attention.` | CUDA-origin workflow; switch `ModelAttentionBackend` to `"pytorch attention"` and bypass CUDA-only `SageAttention`/`FlashAttention`. |
